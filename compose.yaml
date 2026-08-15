@@ -1,0 +1,67 @@
+name: salesdemo-lead
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: salesdemo-postgres
+    restart: unless-stopped
+
+    environment:
+      POSTGRES_DB: leads
+      POSTGRES_USER: leadapp
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+
+    volumes:
+      - salesdemo_pgdata:/var/lib/postgresql/data
+      - ./db/migrations/001_leadops_base.sql:/docker-entrypoint-initdb.d/01-leadops-base.sql:ro
+      - ./db/migrations/002_leadops_audit.sql:/docker-entrypoint-initdb.d/02-leadops-audit.sql:ro
+
+    networks:
+      - salesdemo_net
+
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U leadapp -d leads"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+    mem_limit: 512m
+    cpus: "0.50"
+
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:2.33.7
+    container_name: salesdemo-n8n
+    restart: unless-stopped
+
+    ports:
+      - "127.0.0.1:15678:5678"
+
+    environment:
+      TZ: Europe/Istanbul
+      GENERIC_TIMEZONE: Europe/Istanbul
+      N8N_ENFORCE_SETTINGS_FILE_PERMISSIONS: "true"
+      N8N_ENCRYPTION_KEY: ${N8N_ENCRYPTION_KEY}
+
+    volumes:
+      - salesdemo_n8ndata:/home/node/.n8n
+
+    networks:
+      - salesdemo_net
+
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+    mem_limit: 1g
+    cpus: "1.00"
+
+networks:
+  salesdemo_net:
+    name: salesdemo_net
+
+volumes:
+  salesdemo_pgdata:
+    name: salesdemo_pgdata
+
+  salesdemo_n8ndata:
+    name: salesdemo_n8ndata

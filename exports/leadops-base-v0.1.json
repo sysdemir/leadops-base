@@ -1,0 +1,279 @@
+[
+  {
+    "updatedAt": "2026-08-15T12:18:54.058Z",
+    "createdAt": "2026-08-15T11:26:30.760Z",
+    "id": "bS8D0sytuJffGE32",
+    "name": "LeadOps Base v0.1 - Core Intake",
+    "description": null,
+    "active": false,
+    "isArchived": false,
+    "nodes": [
+      {
+        "parameters": {
+          "httpMethod": "POST",
+          "path": "leadops-intake",
+          "responseMode": "responseNode",
+          "options": {}
+        },
+        "type": "n8n-nodes-base.webhook",
+        "typeVersion": 2.1,
+        "position": [
+          0,
+          0
+        ],
+        "id": "cb390343-33e6-48a7-99f8-dd4e7b3267a5",
+        "name": "Receive Lead",
+        "webhookId": "a7b3ec28-1c1b-4756-81af-a7d873954eec"
+      },
+      {
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({\n  success: true,\n  status: $json.duplicate ? \"duplicate\" : \"created\",\n  duplicate: $json.duplicate,\n  leadId: $json.id,\n  externalId: $json.external_id,\n  source: $json.source,\n  message: $json.duplicate\n    ? \"Lead already processed\"\n    : \"Lead accepted successfully\"\n}) }}",
+          "options": {
+            "responseCode": 200
+          }
+        },
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          1616,
+          32
+        ],
+        "id": "02b0629f-9db5-4a53-a22d-c0674a72d3b1",
+        "name": "Return Result"
+      },
+      {
+        "parameters": {
+          "mode": "runOnceForEachItem",
+          "jsCode": "const body = $json.body ?? $json;\n\nconst clean = (value) => {\n  if (value === null || value === undefined) return '';\n  return String(value).trim();\n};\n\n// --------------------\n// Normalize\n// --------------------\n\nconst name = clean(body.name);\n\nconst email = clean(body.email)\n  .toLowerCase();\n\nconst phone = clean(body.phone)\n  .replace(/[\\s()-]/g, '');\n\nconst company = clean(body.company);\nconst message = clean(body.message);\n\nconst source = clean(\n  body.source ?? 'webhook'\n).toLowerCase();\n\n// Prefer ID supplied by the source.\nconst providedExternalId = clean(\n  body.external_id ??\n  body.lead_id ??\n  body.id\n);\n\n// If the source doesn't provide an ID,\n// derive a deterministic deduplication key.\nlet externalId = providedExternalId;\nlet dedupeStrategy = 'external_id';\n\nif (!externalId && email) {\n  externalId = `email:${email}`;\n  dedupeStrategy = 'email';\n}\n\nif (!externalId && phone) {\n  externalId = `phone:${phone}`;\n  dedupeStrategy = 'phone';\n}\n\n// --------------------\n// Validation\n// --------------------\n\nconst errors = [];\n\nif (!email && !phone) {\n  errors.push('email or phone is required');\n}\n\nif (email) {\n  const emailRegex = /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/;\n\n  if (!emailRegex.test(email)) {\n    errors.push('invalid email format');\n  }\n}\n\nif (!externalId) {\n  errors.push('unable to generate deduplication key');\n}\n\n// --------------------\n// Output\n// --------------------\n\nreturn {\n  json: {\n    external_id: externalId,\n    source,\n\n    name,\n    email,\n    phone,\n    company,\n    message,\n\n    dedupe_strategy: dedupeStrategy,\n\n    valid: errors.length === 0,\n    validation_errors: errors,\n\n    raw_payload: body\n  }\n};"
+        },
+        "type": "n8n-nodes-base.code",
+        "typeVersion": 2,
+        "position": [
+          224,
+          0
+        ],
+        "id": "ed7379f2-478f-4c81-ab4f-c736972a16ab",
+        "name": "01 - Normalize & Validate"
+      },
+      {
+        "parameters": {
+          "conditions": {
+            "options": {
+              "caseSensitive": true,
+              "leftValue": "",
+              "typeValidation": "strict",
+              "version": 3
+            },
+            "conditions": [
+              {
+                "id": "84cb7adb-914b-42db-8df4-3fa4df3569b0",
+                "leftValue": "={{ $json.valid }}",
+                "rightValue": "",
+                "operator": {
+                  "type": "boolean",
+                  "operation": "true",
+                  "singleValue": true
+                }
+              }
+            ],
+            "combinator": "and"
+          },
+          "options": {}
+        },
+        "type": "n8n-nodes-base.if",
+        "typeVersion": 2.3,
+        "position": [
+          448,
+          0
+        ],
+        "id": "e699f800-5104-4054-9610-56901ac18006",
+        "name": "02 - Is Valid?"
+      },
+      {
+        "parameters": {
+          "respondWith": "json",
+          "responseBody": "={{ JSON.stringify({\n  success: false,\n  status: \"invalid\",\n  errors: $json.validation_errors\n}) }}",
+          "options": {
+            "responseCode": 400
+          }
+        },
+        "type": "n8n-nodes-base.respondToWebhook",
+        "typeVersion": 1.5,
+        "position": [
+          1248,
+          144
+        ],
+        "id": "1ea8bc30-021d-4bd6-af7f-b4c5c30032f6",
+        "name": "Return Invalid"
+      },
+      {
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "WITH inserted AS (\n    INSERT INTO leadops_leads (\n        external_id,\n        source,\n        name,\n        email,\n        phone,\n        company,\n        message,\n        raw_payload\n    )\n    VALUES (\n        $1,\n        $2,\n        NULLIF($3, ''),\n        NULLIF($4, ''),\n        NULLIF($5, ''),\n        NULLIF($6, ''),\n        NULLIF($7, ''),\n        $8::jsonb\n    )\n    ON CONFLICT (source, external_id)\n    DO NOTHING\n    RETURNING\n        id,\n        external_id,\n        source,\n        name,\n        email,\n        phone,\n        company,\n        message,\n        status,\n        created_at\n)\n\nSELECT\n    id,\n    external_id,\n    source,\n    name,\n    email,\n    phone,\n    company,\n    message,\n    status,\n    created_at,\n    false AS duplicate,\n    'created' AS result\nFROM inserted\n\nUNION ALL\n\nSELECT\n    l.id,\n    l.external_id,\n    l.source,\n    l.name,\n    l.email,\n    l.phone,\n    l.company,\n    l.message,\n    l.status,\n    l.created_at,\n    true AS duplicate,\n    'duplicate' AS result\nFROM leadops_leads l\nWHERE l.source = $2\n  AND l.external_id = $1\n  AND NOT EXISTS (\n      SELECT 1\n      FROM inserted\n  )\n\nLIMIT 1;",
+          "options": {
+            "queryReplacement": "={{ [\n  $json.external_id,\n  $json.source,\n  $json.name,\n  $json.email,\n  $json.phone,\n  $json.company,\n  $json.message,\n  JSON.stringify($json.raw_payload ?? {})\n] }}"
+          }
+        },
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.7,
+        "position": [
+          912,
+          -48
+        ],
+        "id": "aa397adb-8d96-438c-897e-1a0ff39be867",
+        "name": "03 - Save / Deduplicate"
+      },
+      {
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "WITH audit AS (\n    INSERT INTO leadops_runs (\n        external_id,\n        source,\n        result,\n        duplicate,\n        validation_errors\n    )\n    VALUES (\n        $1,\n        $2,\n        $3,\n        $4,\n        '[]'::jsonb\n    )\n    RETURNING\n        id AS audit_id,\n        created_at AS audit_created_at\n)\n\nSELECT\n    $5::bigint AS id,\n    $1::text AS external_id,\n    $2::text AS source,\n    $3::text AS result,\n    $4::boolean AS duplicate,\n    audit_id,\n    audit_created_at\nFROM audit;",
+          "options": {
+            "queryReplacement": "={{ [   $json.external_id,   $json.source,   $json.result,   $json.duplicate,   $json.id ] }}"
+          }
+        },
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.7,
+        "position": [
+          1216,
+          -48
+        ],
+        "id": "5a6838bb-0faa-4bdb-9b67-514fb658561e",
+        "name": "04 - Audit Result"
+      },
+      {
+        "parameters": {
+          "operation": "executeQuery",
+          "query": "WITH audit AS (\n    INSERT INTO leadops_runs (\n        external_id,\n        source,\n        result,\n        duplicate,\n        validation_errors\n    )\n    VALUES (\n        NULLIF($1, ''),\n        $2,\n        'invalid',\n        false,\n        $3::jsonb\n    )\n    RETURNING\n        id AS audit_id,\n        created_at AS audit_created_at\n)\n\nSELECT\n    NULLIF($1, '')::text AS external_id,\n    $2::text AS source,\n    false AS valid,\n    $3::jsonb AS validation_errors,\n    'invalid'::text AS result,\n    false AS duplicate,\n    audit_id,\n    audit_created_at\nFROM audit;",
+          "options": {
+            "queryReplacement": "={{ [\n  $json.external_id ?? '',\n  $json.source ?? 'webhook',\n  JSON.stringify($json.validation_errors ?? [])\n] }}"
+          }
+        },
+        "type": "n8n-nodes-base.postgres",
+        "typeVersion": 2.7,
+        "position": [
+          912,
+          144
+        ],
+        "id": "5d3a2b19-7f44-4113-a6cd-e1462b09983f",
+        "name": "05 - Audit Invalid"
+      }
+    ],
+    "connections": {
+      "Receive Lead": {
+        "main": [
+          [
+            {
+              "node": "01 - Normalize & Validate",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "01 - Normalize & Validate": {
+        "main": [
+          [
+            {
+              "node": "02 - Is Valid?",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "02 - Is Valid?": {
+        "main": [
+          [
+            {
+              "node": "03 - Save / Deduplicate",
+              "type": "main",
+              "index": 0
+            }
+          ],
+          [
+            {
+              "node": "05 - Audit Invalid",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "03 - Save / Deduplicate": {
+        "main": [
+          [
+            {
+              "node": "04 - Audit Result",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "04 - Audit Result": {
+        "main": [
+          [
+            {
+              "node": "Return Result",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      },
+      "05 - Audit Invalid": {
+        "main": [
+          [
+            {
+              "node": "Return Invalid",
+              "type": "main",
+              "index": 0
+            }
+          ]
+        ]
+      }
+    },
+    "settings": {
+      "executionOrder": "v1",
+      "binaryMode": "separate",
+      "availableInMCP": false
+    },
+    "staticData": null,
+    "meta": {
+      "templateCredsSetupCompleted": true
+    },
+    "nodeGroups": [],
+    "pinData": {},
+    "versionId": "b19fb4b6-b182-4b56-8182-026945a6bdf8",
+    "activeVersionId": "b19fb4b6-b182-4b56-8182-026945a6bdf8",
+    "versionCounter": 59,
+    "triggerCount": 1,
+    "sourceWorkflowId": null,
+    "tags": [],
+    "shared": [
+      {
+        "updatedAt": "2026-08-15T11:26:30.764Z",
+        "createdAt": "2026-08-15T11:26:30.764Z",
+        "role": "workflow:owner",
+        "workflowId": "bS8D0sytuJffGE32",
+        "projectId": "g4i8XuuZ4HszN2yt",
+        "project": {
+          "updatedAt": "2026-08-10T17:23:09.247Z",
+          "createdAt": "2026-08-10T17:17:30.079Z",
+          "id": "g4i8XuuZ4HszN2yt",
+          "name": "Burak Demir <13burakdemir@gmail.com>",
+          "type": "personal",
+          "icon": null,
+          "description": null,
+          "customTelemetryTags": [],
+          "creatorId": "5cef591a-10f7-4453-9cc4-d20bdf861804"
+        }
+      }
+    ],
+    "versionMetadata": {
+      "name": "Version b19fb4b6",
+      "description": ""
+    }
+  }
+]

@@ -1,0 +1,12 @@
+.env
+.env.*
+!.env.example
+
+backups/
+*.dump
+
+.DS_Store
+*.log
+
+# Internal/full n8n export
+exports/workflows.json
